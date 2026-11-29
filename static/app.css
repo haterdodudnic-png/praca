@@ -172,3 +172,7 @@ main{min-width:0;padding-bottom:40px}
 .menu{position:fixed;z-index:360;background:#222b45;color:#fff;border-radius:14px;padding:6px;min-width:220px;box-shadow:0 10px 40px #000a}.menu button{display:block;width:100%;text-align:left;background:none;border:0;color:#fff;padding:11px 14px;border-radius:10px}.menu button:hover{background:#ffffff1f}.menu .dg{color:#ff8da4}
 .hq{background:#ffffff14;border-radius:12px;padding:8px 12px;margin:6px 10px;display:flex;gap:8px;align-items:center;justify-content:space-between}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.cms{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+.cm{padding:5px 0;font-size:.93em;overflow-wrap:anywhere}.cm .cdel{background:none;border:0;color:var(--mut);cursor:pointer;padding:0 4px}
+.cmf{display:flex;gap:6px;margin-top:8px}.cmf input{flex:1;min-width:0}

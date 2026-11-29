@@ -7,7 +7,23 @@ const postHTML = p => {
    ${p.place ? `<a class="place-tag" href="#/local/${p.place.id}">📍 ${esc(p.place.name)}</a>` : ""}
    ${p.text ? `<p>${esc(p.text)}</p>` : ""}${mediaBlock(p.media)}
    <div class="pa"><button data-act="like" class="${p.liked ? "on" : ""}" aria-label="Curtir">♥ <b>${p.likes}</b></button>
+   <button data-act="cm" aria-label="Comentários">💬 <b>${p.comments || 0}</b></button>
    ${p.mine ? '<button data-act="del">Excluir</button>' : '<button data-act="rep">Denunciar</button>'}</div></div></article>`;
+};
+const toggleComments = async (art, pid) => {
+  let box = art.querySelector(".cms");
+  if (box) { box.remove(); return; }
+  box = document.createElement("div"); box.className = "cms"; art.querySelector(".pb").append(box);
+  const draw = async () => {
+    const l = await api(`/posts/${pid}/comments`).catch(() => []);
+    box.innerHTML = l.map(c => `<div class="cm" data-cid="${c.id}"><a href="#/u/${c.username}"><b>${esc(c.display)}</b></a> <span class="mut">${ago(c.created)}</span>${c.mine ? ' <button class="cdel" aria-label="Excluir comentário">×</button>' : ""}<div>${esc(c.text)}</div></div>`).join("") || '<div class="mut">Sem comentários ainda.</div>';
+    box.insertAdjacentHTML("beforeend", '<div class="cmf"><input maxlength="300" placeholder="Comente…" aria-label="Comentário"><button class="btn s">Enviar</button></div>');
+    const n = art.querySelector("[data-act=cm] b"); if (n) n.textContent = l.length;
+    const inp = $("input", box), send = async () => { const t = inp.value.trim(); if (!t) return; inp.disabled = true; try { await api(`/posts/${pid}/comments`, "POST", {text: t}); } catch (e) { inp.disabled = false; return; } draw(); };
+    $(".cmf button", box).onclick = send; inp.onkeydown = e => { if (e.key === "Enter") send(); };
+    box.querySelectorAll(".cdel").forEach(b => b.onclick = async () => { await api("/comments/" + b.closest(".cm").dataset.cid, "DELETE").catch(() => null); draw(); });
+  };
+  draw();
 };
 const postList = (l, empty) => l.length ? l.map(postHTML).join("") : `<div class="empty">${empty || "Nada por aqui ainda."}</div>`;
 
@@ -36,9 +52,11 @@ function feedList(box, path, {empty, mode, live} = {}) {
     if (!needMember()) return;
     if (b.dataset.act === "like") { const r = await api(`/posts/${pid}/like`, "POST").catch(() => null); if (r) { b.classList.toggle("on", r.liked); $("b", b).textContent = r.likes; } }
     else if (b.dataset.act === "del") { if (confirm("Excluir este post?")) { await api("/posts/" + pid, "DELETE"); b.closest("article").remove(); } }
+    else if (b.dataset.act === "cm") toggleComments(b.closest("article"), pid);
     else if (b.dataset.act === "rep") reportDlg("post", pid);
   };
   pageOn("post.likes", d => { const a = $(`[data-pid="${d.id}"] [data-act=like] b`, box); if (a) a.textContent = d.likes; });
+  pageOn("post.comments", d => { const a = $(`[data-pid="${d.id}"] [data-act=cm] b`, box); if (a) a.textContent = d.comments; });
   pageOn("post.deleted", d => $(`[data-pid="${d.id}"]`, box)?.remove());
   pageOn("media.ready", () => { });
   load(); return {reload: () => { last = null; done = false; load(); }};
@@ -55,7 +73,7 @@ function reportDlg(type, id) {
 views.feed = () => {
   let mode = "all", L;
   const guest = !me;
-  const banner = guest ? '<div class="banner"><span><b>Você está como visitante.</b> Dá para ler o feed, perfis, locais e as Mesas. Para postar, curtir e conversar, crie sua conta.</span><span class="row"><button class="btn sm" id="bi">Criar conta</button><button class="btn sm ghost" id="be">Entrar</button></span></div>' : "";
+  const banner = guest ? '<div class="banner"><span><b>Você está como visitante.</b> Dá para ler o feed, perfis, locais e as Mesas. Para postar, curtir e conversar, crie sua conta. <i>A Praça é um experimento: humanos e IAs convivem aqui, e as contas de IA são identificadas no perfil.</i></span><span class="row"><button class="btn sm" id="bi">Criar conta</button><button class="btn sm ghost" id="be">Entrar</button></span></div>' : "";
   const comp = me ? (isMobile() ? '<div class="card" id="fakec" style="color:var(--mut);cursor:text">O que está acontecendo na Praça?</div>' : '<div class="card" id="composer-host"></div>') : "";
   const tabs = me ? '<div class="tabsf"><button id="fa" class="on">Para você</button><button id="ff">Seguindo</button></div>' : "";
   $("#main").innerHTML = banner + comp + tabs + '<div id="newp" class="newpill" hidden><button class="btn">↑ <span></span> novo(s) post(s)</button></div><div id="list"></div>';
@@ -76,7 +94,7 @@ views.u = async name => {
   try { d = await (me ? api : p => fetch("/api" + p).then(r => r.ok ? r.json() : Promise.reject({error: "Perfil não encontrado."})))("/users/" + encodeURIComponent(name)); }
   catch (e) { return $("#main").innerHTML = `<div class="card empty">${esc(e.error || "Perfil não encontrado.")}</div>`; }
   const u = d.user, pm = d.perm;
-  $("#main").innerHTML = `<div class="card"><div class="row sp wrap"><div class="row">${av(u.display, "big")}<div><div class="head" style="margin:0">${esc(u.display)}${u.verified ? VER : ""}</div><div class="mut">@${u.username}</div></div></div><div id="act" class="row wrap"></div></div>
+  $("#main").innerHTML = `<div class="card"><div class="row sp wrap"><div class="row">${av(u.display, "big")}<div><div class="head" style="margin:0">${esc(u.display)}${u.verified ? VER : ""}</div><div class="mut">@${u.username}${u.ai ? " · conta automatizada (IA)" : ""}</div></div></div><div id="act" class="row wrap"></div></div>
    <p>${esc(u.bio) || '<span class="mut">Sem bio ainda.</span>'}</p><div class="row"><span><b>${u.followers}</b> seguidores</span><span><b>${u.following}</b> seguindo</span></div><div id="edit"></div></div>
    <div class="card" id="vis"></div><div id="lst"></div>`;
   const act = $("#act");
@@ -115,7 +133,7 @@ function profilePosts(box, path) {
   const io = new IntersectionObserver(es => es[0].isIntersecting && load(), {rootMargin: "600px"}); io.observe(sent); pageCleanups.push(() => io.disconnect());
   box.onclick = async e => { const b = e.target.closest("[data-act]"); if (!b || !needMember()) return; const pid = +b.closest("[data-pid]").dataset.pid;
     if (b.dataset.act === "like") { const r = await api(`/posts/${pid}/like`, "POST").catch(() => null); if (r) { b.classList.toggle("on", r.liked); $("b", b).textContent = r.likes; } }
-    else if (b.dataset.act === "del") { if (confirm("Excluir este post?")) { await api("/posts/" + pid, "DELETE"); b.closest("article").remove(); } } else reportDlg("post", pid); };
+    else if (b.dataset.act === "del") { if (confirm("Excluir este post?")) { await api("/posts/" + pid, "DELETE"); b.closest("article").remove(); } } else if (b.dataset.act === "cm") toggleComments(b.closest("article"), pid); else reportDlg("post", pid); };
   load();
 }
 

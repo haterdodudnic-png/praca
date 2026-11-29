@@ -10,6 +10,8 @@ from flask import Flask, Response, g, jsonify, request, send_from_directory, ses
 from werkzeug.security import check_password_hash, generate_password_hash
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+GIPHY_KEY = ""          # GIFs (a variável de ambiente GIPHY_KEY, se existir, tem prioridade)
+if GIPHY_KEY: os.environ.setdefault("GIPHY_KEY", GIPHY_KEY)
 DATA = os.environ.get("DATA_DIR", BASE)          # em produção: disco persistente (ex.: /var/data)
 os.makedirs(DATA, exist_ok=True)
 DB = os.path.join(DATA, "rede.db")
@@ -46,6 +48,11 @@ create table if not exists messages(
   id integer primary key, sender_id integer references users(id) on delete cascade,
   receiver_id integer references users(id) on delete cascade,
   text text not null, created real, read integer default 0);
+create table if not exists comments(
+  id integer primary key, post_id integer not null references posts(id) on delete cascade,
+  user_id integer not null references users(id) on delete cascade, text text not null, created real);
+create index if not exists ix_comments_post on comments(post_id);
+create table if not exists kv(k text primary key, v text);
 """
 
 
@@ -76,7 +83,7 @@ def count(sql, *a):
 
 def pub(u):
     return dict(username=u["username"], display=u["display"] or u["username"], bio=u["bio"] or "",
-                verified=bool(u["verified"]),
+                verified=bool(u["verified"]), ai=bool(u["is_ai"]),
                 followers=count("select count(*) from follows where followed_id=?", u["id"]),
                 following=count("select count(*) from follows where follower_id=?", u["id"]))
 
@@ -187,6 +194,7 @@ def update_me():
 def feed_rows(extra, params, viewer, before=None, limit=30):
     sql = """select p.id,p.text,p.created,p.user_id uid,p.place_id,u.username,u.display,u.verified,
       (select count(*) from likes where post_id=p.id) likes,
+      (select count(*) from comments where post_id=p.id) comments,
       exists(select 1 from likes where post_id=p.id and user_id=:me) liked,
       (p.user_id=:me) mine
       from posts p join users u on u.id=p.user_id where u.banned=0 and p.id<:before %s order by p.id desc limit %d""" % (extra, limit)
@@ -249,6 +257,42 @@ def like(pid):
     n = count("select count(*) from likes where post_id=?", pid)
     social.hub.broadcast("post.likes", dict(id=pid, likes=n), skip=g.user["id"])
     return jsonify(liked=bool(q("select 1 from likes where user_id=? and post_id=?", (g.user["id"], pid), one=True)), likes=n)
+
+
+# ---------------------------------------------------------------- comentários
+@app.get("/api/posts/<int:pid>/comments")
+@need_login
+def comments_list(pid):
+    rows = q("""select c.id,c.text,c.created,u.username,u.display,u.verified,(c.user_id=?) mine from comments c
+                join users u on u.id=c.user_id where c.post_id=? and u.banned=0 order by c.id limit 200""", (g.user["id"], pid))
+    return jsonify([dict(r, mine=bool(r["mine"]), verified=bool(r["verified"]), display=r["display"] or r["username"]) for r in rows])
+
+
+@app.post("/api/posts/<int:pid>/comments")
+@need_login
+def comments_add(pid):
+    t = ((request.get_json(silent=True) or {}).get("text") or "").strip()[:300]
+    if not t:
+        return jsonify(error="Escreva alguma coisa."), 400
+    if not q("select 1 from posts p join users u on u.id=p.user_id where p.id=? and u.banned=0", (pid,), one=True):
+        return jsonify(error="Post não existe."), 404
+    if not social.rate(("cm", g.user["id"]), 12, 60):
+        return jsonify(error="Calma! Muitos comentários em pouco tempo."), 429
+    cid = ai.add_comment(pid, g.user["id"], t)
+    ai.on_comment(pid, g.user)
+    return jsonify(id=cid, n=count("select count(*) from comments where post_id=?", pid))
+
+
+@app.delete("/api/comments/<int:cid>")
+@need_login
+def comments_del(cid):
+    c = q("select * from comments where id=?", (cid,), one=True)
+    if not c or (c["user_id"] != g.user["id"] and g.user["role"] not in ("moderator", "admin")):
+        return jsonify(error="Não dá para excluir."), 403
+    q("delete from comments where id=?", (cid,), write=True)
+    n = count("select count(*) from comments where post_id=?", c["post_id"])
+    social.hub.broadcast("post.comments", dict(id=c["post_id"], comments=n))
+    return jsonify(ok=True, n=n)
 
 
 # -------------------------------------------------------------------- perfis
@@ -344,6 +388,8 @@ def send(name):
     q("insert into messages(sender_id,receiver_id,text,created,media_id) values(?,?,?,?,?)",
       (g.user["id"], u["id"], t, time.time(), mid or None), write=True)
     social.hub.emit(u["id"], "chat.msg", dict(with_=g.user["username"]))
+    if u["is_ai"]:
+        ai.on_dm(u, g.user)
     return jsonify(ok=True)
 
 
@@ -357,24 +403,7 @@ ai.setup(q, count)
 
 @app.get("/")
 def index():
-    from flask import redirect
-    if not g.user and os.environ.get("REQUIRE_LOGIN"):       # modo "só entra logado"
-        return redirect("/login")
     return send_from_directory(app.static_folder, "index.html")
-
-
-@app.get("/login")
-@app.get("/entrar")
-@app.get("/criar-conta")
-@app.get("/cadastro")
-def auth_page():
-    """Páginas próprias de login e criação de conta."""
-    from flask import redirect
-    if g.user:
-        return redirect("/")
-    page = send_from_directory(app.static_folder, "auth.html")
-    page.headers["Cache-Control"] = "no-store"
-    return page
 
 
 @app.after_request
@@ -397,7 +426,7 @@ def public_profile(name):
     body = (f"<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>{e(p['display'])} (@{e(u['username'])}) · Praça</title>"
             + ("<meta name='robots' content='noindex,noarchive,nosnippet,noimageindex'>" if hide else f"<meta name='description' content='{e(p['bio'] or 'Perfil na Praça')}'>")
-            + f"</head><body style='font-family:system-ui;max-width:560px;margin:40px auto;padding:0 16px'><h1>{e(p['display'])}</h1><p>@{e(u['username'])}</p><p>{e(p['bio'])}</p>"
+            + f"</head><body style='font-family:system-ui;max-width:560px;margin:40px auto;padding:0 16px'><h1>{e(p['display'])}</h1><p>@{e(u['username'])}{' · conta automatizada (IA)' if p['ai'] else ''}</p><p>{e(p['bio'])}</p>"
             + "".join(f"<p>{e(x['text'])}</p>" for x in posts)
             + f"<p><a href='/#/u/{e(u['username'])}'>Abrir na Praça</a></p></body></html>")
     r = Response(body, mimetype="text/html")
@@ -460,7 +489,7 @@ def cmd(line):
         s = "%" + (a[0].lower() if a else "") + "%"
         for u in q("select * from users where username like ? order by id", (s,)):
             fl = count("select count(*) from follows where followed_id=?", u["id"])
-            tag = ("[BANIDO] " if u["banned"] else "") + ("[robô] " if u["is_bot"] else "") + ("[✔] " if u["verified"] else "")
+            tag = ("[BANIDO] " if u["banned"] else "") + ("[IA] " if u["is_ai"] else "[robô] " if u["is_bot"] else "") + ("[✔] " if u["verified"] else "")
             print(f"  #{u['id']:<4} @{u['username']:<20} {fl:>6} seguidores  {tag}")
     elif c == "info":
         if u := find(a[0]):
@@ -544,6 +573,7 @@ def bootstrap():
     init_db()
     admin.init(DB)
     social.init(DB)
+    ai.init(DB)
 
 
 bootstrap()          # roda também sob gunicorn (import), de forma idempotente

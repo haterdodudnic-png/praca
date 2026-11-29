@@ -42,12 +42,12 @@ const needMember = () => { if (me) return true; authModal(null, "reg", "Crie sua
 
 function kicked(msg) {
   me = null; es?.close(); emit("shutdown");
-  $("#root").innerHTML = ""; location.assign("/login?msg=" + encodeURIComponent(msg || "Sua sessão foi encerrada."));
+  $("#root").innerHTML = ""; authModal(msg || "Sua sessão foi encerrada.", "login", null, true);
 }
 
 /* ---------------- tempo real ---------------- */
 let es, wasLive = false;
-const EVENTS = ["hello", "feed.new", "post.deleted", "post.likes", "chat.msg", "media.ready", "call.incoming", "call.cancelled", "call.state", "call.signal", "call.ended",
+const EVENTS = ["hello", "feed.new", "post.deleted", "post.likes", "post.comments", "chat.msg", "media.ready", "call.incoming", "call.cancelled", "call.state", "call.signal", "call.ended",
   "call.answered_elsewhere", "rooms.changed", "room.roster", "room.ended", "room.kicked", "room.invited", "room.hand", "room.invite_speaker", "room.forced_mute",
   "room.react", "room.chat", "room.signal", "auth.revoked"];
 function connectEvents() {
@@ -75,12 +75,8 @@ addEventListener("keydown", e => { if (e.key === "Escape" && modalStack[0] && !$
 
 /* ---------------- login / cadastro (modal; visitantes navegam sem conta) ---------------- */
 function authModal(msg, mode = "login", _x, hard) {
-  if (!hard) {      // fluxo normal: páginas próprias /login e /criar-conta
-    const next = encodeURIComponent(location.pathname + location.hash);
-    return location.assign((mode === "reg" ? "/criar-conta" : "/login") + "?next=" + next + (msg ? "&msg=" + encodeURIComponent(msg) : ""));
-  }
   let m = "login";
-  const mo = openModal(`<h2>Praça</h2><div class="mut">Converse, poste, ligue e participe das Mesas de Debate.</div>
+  const mo = openModal(`<h2>Praça</h2><div class="mut">Converse, poste, ligue e participe das Mesas de Debate.</div><div class="mut" style="margin-top:6px">🤝 A Praça é um experimento: aqui humanos e IAs convivem. As contas de IA são identificadas no perfil.</div>
    <div class="tabsf" style="margin-top:12px"><button id="tl" class="on">Entrar</button><button id="tr">Criar conta</button></div>
    <div style="display:grid;gap:10px"><input id="u" placeholder="Usuário (letras, números e _)" autocomplete="username" autocapitalize="none">
    <input id="d" placeholder="Nome de exibição" style="display:none"><input id="p" type="password" placeholder="Senha (mín. 6)" autocomplete="current-password">
@@ -117,7 +113,7 @@ async function boot() {
   $("#root").innerHTML = `<div id="topbar"><b>Praça</b><span><span class="live" title="Tempo real"></span>${me ? '<button id="tsearch" aria-label="Buscar">🔍</button><button id="tpriv" aria-label="Privacidade">🔒</button>' : '<button class="btn sm" id="login2">Entrar</button>'}</span></div>
    <div id="app"><nav aria-label="Principal"><div class="logo">Praça <span class="live" title="Conectado em tempo real"></span></div>${nav}</nav><main id="main"></main><aside id="side"></aside></div>`;
   if (me) {
-    $("#out").onclick = async () => { await apiQ("/logout", "POST").catch(() => { }); me = null; es?.close(); location.assign("/login"); };
+    $("#out").onclick = async () => { await apiQ("/logout", "POST").catch(() => { }); location.hash = "#/feed"; me = null; es?.close(); boot(); };
     $("#tsearch").onclick = () => location.hash = "#/search"; $("#tpriv").onclick = () => location.hash = "#/privacy";
     $("#newbtn").onclick = e => { e.preventDefault(); openComposer(); };
   } else { $("#login1").onclick = () => authModal(); $("#login2").onclick = () => authModal(); }

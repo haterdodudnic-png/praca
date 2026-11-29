@@ -35,7 +35,7 @@ def init(path):
     """)
     cols = [r[1] for r in c.execute("pragma table_info(users)")]
     for col, typ in (("last_ip", "text"), ("created_ip", "text"), ("ua", "text"),
-                     ("suspended_until", "real"), ("captcha", "integer default 0")):
+                     ("suspended_until", "real"), ("captcha", "integer default 0"), ("is_ai", "integer default 0")):
         if col not in cols:
             c.execute(f"alter table users add column {col} {typ}")
     if not c.execute("select 1 from users where username='praca'").fetchone():
@@ -227,6 +227,9 @@ def users():
     return jsonify(out[:100])
 
 
+ROBO = re.compile(r"(?<![a-zà-ú])(rob[oô]t?s?|bots?)(?![a-zà-ú])", re.I)   # robô, robo, robôs, robot, bot (não pega "robótica", "botafogo")
+
+
 def score(u):
     s, sig = 0, []
     ps = q("select text,created from posts where user_id=? order by id desc limit 50", (u["id"],))
@@ -249,6 +252,10 @@ def score(u):
         s += 10; sig.append(["Conta nova com volume alto", 10])
     if re.search(r"bot|curl|python|headless|requests|selenium|puppeteer", u["ua"] or "", re.I):
         s += 10; sig.append(["Fingerprint de automação", 10])
+    if any(ROBO.search(u[k] or "") for k in ("username", "display", "bio")):
+        s += 15; sig.append(["Diz ser robô/bot no perfil", 15])
+    if sum(1 for p in ps if ROBO.search(p["text"])) >= 3:
+        s += 8; sig.append(["Fala em robô/bot nos posts", 8])
     tx = [p["text"] for p in ps]
     if tx and max(tx.count(t) for t in set(tx)) >= 3:
         s += 10; sig.append(["Conteúdo duplicado", 10])
@@ -446,12 +453,88 @@ def ai_post():
     topic = (request.get_json(silent=True) or {}).get("topic") or None
     try:
         pid, t = ai.post_now(topic and str(topic)[:120])
-    except RuntimeError as e:
+    except Exception as e:
         return jsonify(error=str(e)), 400
-    except Exception:
-        return jsonify(error="A API da Groq não respondeu. Verifique a chave e a conexão."), 502
     audit("ia.post", f"post#{pid}")
     return jsonify(ok=True, text=t)
+
+
+@bp.get("/admin/api/ai/accounts")
+@admin_only
+def ai_accounts():
+    import ai
+    c = ai.cfg()
+    out = []
+    for p in ai.all_personas():
+        u = q("select * from users where username=?", (p["username"],), one=True)
+        if not u:
+            continue
+        i = u["id"]
+        out.append(dict(username=p["username"], display=p["display"], on=p["username"] not in c["off"], extra=p not in ai.PERSONAS,
+                        posts=count("select count(*) from posts where user_id=?", i), comments=count("select count(*) from comments where user_id=?", i),
+                        likes=count("select count(*) from likes where user_id=?", i), followers=count("select count(*) from follows where followed_id=?", i)))
+    return jsonify(on=c["on"], pace=c["pace"], spawn=c.get("spawn", True), spawn_min=int(c.get("spawn_min", 90)), max=int(c.get("max", 30)), enabled=ai.enabled(), giphy=bool(os.environ.get("GIPHY_KEY", "").strip()), accounts=out)
+
+
+@bp.post("/admin/api/ai/cfg")
+@admin_only
+def ai_cfg():
+    import ai
+    d = request.get_json(silent=True) or {}
+    c = ai.cfg()
+    if "on" in d:
+        c = ai.set_cfg(on=bool(d["on"]))
+    if "pace" in d:
+        c = ai.set_cfg(pace=min(3.0, max(.25, float(d["pace"]))))
+    if "spawn" in d:
+        c = ai.set_cfg(spawn=bool(d["spawn"]))
+    if "spawn_min" in d:
+        c = ai.set_cfg(spawn_min=min(1440, max(15, int(d["spawn_min"]))))
+    if "max" in d:
+        c = ai.set_cfg(max=min(200, max(1, int(d["max"]))))
+    if d.get("user") in [p["username"] for p in ai.all_personas()] and "active" in d:
+        off = [x for x in c["off"] if x != d["user"]] + ([] if d["active"] else [d["user"]])
+        c = ai.set_cfg(off=off)
+    audit("ia.config", json.dumps({k: v for k, v in d.items()}, ensure_ascii=False)[:120])
+    return jsonify(ok=True)
+
+
+@bp.post("/admin/api/ai/spawn")
+@admin_only
+def ai_spawn():
+    import ai
+    try:
+        p = ai.spawn_account()
+    except Exception as e:
+        return jsonify(error=str(e)), 400
+    audit("ia.criar", "@" + p["username"])
+    return jsonify(ok=True, username=p["username"], display=p["display"])
+
+
+@bp.post("/admin/api/ai/remove")
+@admin_only
+def ai_remove():
+    import ai
+    n = str((request.get_json(silent=True) or {}).get("user") or "")
+    try:
+        ai.remove_account(n)
+    except Exception as e:
+        return jsonify(error=str(e)), 400
+    audit("ia.remover", "@" + n)
+    return jsonify(ok=True)
+
+
+@bp.post("/admin/api/ai/act")
+@admin_only
+def ai_act():
+    import ai
+    d = request.get_json(silent=True) or {}
+    try:
+        kind, text = ai.act(str(d.get("user") or ""), str(d.get("kind") or ""))
+    except Exception as e:
+        return jsonify(error=str(e)), 400
+    audit("ia." + kind, "@" + str(d.get("user")))
+    return jsonify(ok=True, kind=kind, text=text)
 
 
 @bp.get("/admin/api/live")

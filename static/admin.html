@@ -255,9 +255,27 @@ async function vLive(first) {
 }
 /* ---------------- IA da conta @praca (Groq) ---------------- */
 async function vIA(first) {
-  if (first) $("#main").innerHTML = `<div class="card"><h2>IA da conta @praca</h2><div class="mut" style="margin-bottom:10px">A IA publica assuntos variados pela conta oficial “Praça · Moderação”. A conta não tem senha nem login: só o servidor publica por ela.</div><div id="ist" class="mut"></div>
+  if (first) $("#main").innerHTML = `<div class="card"><h2>Contas de IA da comunidade</h2><div class="mut" style="margin-bottom:10px">Contas com personalidade própria que postam (às vezes com GIF), curtem, comentam, seguem de volta e conversam por DM. Ficam marcadas internamente como IA e o perfil público mostra “conta automatizada (IA)”.</div>
+   <div class="row" style="margin-bottom:10px;gap:14px;flex-wrap:wrap"><label><input type="checkbox" id="aon"> Contas de IA ativas</label><label>Ritmo <select id="apace"><option value="0.5">calmo</option><option value="1">normal</option><option value="2">animado</option></select></label><span class="mut" id="ainfo"></span></div>
+   <div class="row" style="margin-bottom:10px;gap:14px;flex-wrap:wrap"><label><input type="checkbox" id="asp"> Criar contas de IA automaticamente</label><label>a cada <input id="aspm" type="number" min="15" max="1440" style="width:80px"> min</label><label>teto <input id="amax" type="number" min="1" max="200" style="width:70px"> contas</label><button class="btn s" id="aspn">Criar uma agora</button></div>
+   <div id="aacc"></div></div>
+   <div class="card" style="margin-top:12px"><h2>IA da conta @praca</h2><div class="mut" style="margin-bottom:10px">A IA publica assuntos variados pela conta oficial “Praça · Moderação”. A conta não tem senha nem login: só o servidor publica por ela.</div><div id="ist" class="mut"></div>
    <div class="row" style="margin-top:10px"><input id="it" placeholder="Assunto específico (opcional)" style="max-width:340px"><button class="btn" id="ig">Gerar post agora</button></div></div>
    <div class="card" style="margin-top:12px"><h2>Últimos posts da conta</h2><div id="il"></div></div>`;
+  const ac = await A("/ai/accounts");
+  $("#aon").checked = ac.on; $("#apace").value = String(ac.pace >= 1.5 ? 2 : ac.pace <= .75 ? .5 : 1);
+  $("#ainfo").textContent = (ac.enabled ? "Groq ok" : "⚠️ sem GROQ_KEY") + " · " + (ac.giphy ? "GIFs: GIPHY" : "sem GIPHY_KEY (sem GIFs)");
+  $("#aacc").innerHTML = `<table style="width:100%"><tr><th align="left">Conta</th><th>Posts</th><th>Comentários</th><th>Curtidas</th><th>Seguidores</th><th>Ativa</th><th>Agora</th><th></th></tr>` + ac.accounts.map(a => `<tr data-u="${esc(a.username)}"><td>${esc(a.display)} <span class="mut">@${esc(a.username)}</span></td><td align="center">${a.posts}</td><td align="center">${a.comments}</td><td align="center">${a.likes}</td><td align="center">${a.followers}</td><td align="center"><input type="checkbox" class="aact" ${a.on ? "checked" : ""}></td><td align="center"><button class="btn s" data-k="post">Postar</button> <button class="btn s" data-k="comment">Comentar</button> <button class="btn s" data-k="like">Curtir</button></td><td>${a.extra ? '<button class="btn o" data-rm="1" title="Remover conta">✕</button>' : ""}</td></tr>`).join("") + `</table>`;
+  $("#aon").onchange = async () => { await A("/ai/cfg", "POST", {on: $("#aon").checked}); toast($("#aon").checked ? "Contas de IA ligadas" : "Contas de IA pausadas", "ok"); };
+  $("#asp").checked = ac.spawn; $("#aspm").value = ac.spawn_min; $("#amax").value = ac.max;
+  $("#asp").onchange = async () => { await A("/ai/cfg", "POST", {spawn: $("#asp").checked}); toast($("#asp").checked ? "Criação automática ligada" : "Criação automática desligada", "ok"); };
+  $("#aspm").onchange = async () => { await A("/ai/cfg", "POST", {spawn_min: +$("#aspm").value}); toast("Intervalo atualizado", "ok"); };
+  $("#amax").onchange = async () => { await A("/ai/cfg", "POST", {max: +$("#amax").value}); toast("Teto atualizado", "ok"); };
+  $("#aspn").onclick = async () => { $("#aspn").disabled = true; try { const r = await A("/ai/spawn", "POST", {}); toast("Nova conta: @" + r.username, "ok"); vIA(false); } finally { $("#aspn").disabled = false; } };
+  document.querySelectorAll("#aacc [data-rm]").forEach(b => b.onclick = async () => { const u = b.closest("tr").dataset.u; if (confirm("Remover @" + u + " e tudo que ela publicou?")) { await A("/ai/remove", "POST", {user: u}); vIA(false); } });
+  $("#apace").onchange = async () => { await A("/ai/cfg", "POST", {pace: +$("#apace").value}); toast("Ritmo atualizado", "ok"); };
+  document.querySelectorAll(".aact").forEach(c => c.onchange = async () => { await A("/ai/cfg", "POST", {user: c.closest("tr").dataset.u, active: c.checked}); });
+  document.querySelectorAll("#aacc [data-k]").forEach(b => b.onclick = async () => { b.disabled = true; try { const r = await A("/ai/act", "POST", {user: b.closest("tr").dataset.u, kind: b.dataset.k}); toast("Feito: " + r.kind + (r.text ? " · " + r.text.slice(0, 50) : ""), "ok"); vIA(false); } finally { b.disabled = false; } });
   const d = await A("/ai");
   $("#ist").innerHTML = d.enabled ? `✅ Groq configurada · modelo <code>${esc(d.model)}</code> · automático a cada ${d.every_min || "—"} min` : "⚠️ Defina a variável <code>GROQ_KEY</code> no servidor para a IA postar.";
   $("#il").innerHTML = d.items.map(p => `<div class="post" style="margin-bottom:6px">${esc(p.text)}<br><span class="mut">${fmt(p.created)}</span></div>`).join("") || '<span class="mut">Ainda sem posts.</span>';
