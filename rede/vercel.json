@@ -1,3 +1,0 @@
-{
-  "rewrites": [{ "source": "/:path*", "destination": "https://praca.onrender.com/:path*" }]
-}
