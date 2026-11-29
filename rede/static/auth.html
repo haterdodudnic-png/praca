@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#2b50ff">
+<title>Praça</title>
+<link rel="stylesheet" href="/static/app.css">
+<style>
+ body{min-height:100vh;display:grid;place-items:center;padding:20px}
+ .box{width:min(420px,100%);background:var(--card);border-radius:22px;padding:28px 26px;box-shadow:0 12px 40px #0002}
+ .logo{font-size:2.2rem;font-weight:800;letter-spacing:-.04em;margin:0}
+ .sub{color:var(--mut);margin:2px 0 18px}
+ form{display:grid;gap:12px}
+ label{font-weight:600;font-size:.9rem}
+ .pw{position:relative}.pw button{position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;padding:6px 10px;color:var(--mut)}
+ .hint{color:var(--mut);font-size:.82rem;margin-top:2px}
+ .alt{text-align:center;margin-top:16px}.alt a{color:var(--acc);font-weight:700}
+ .guest{display:block;text-align:center;margin-top:10px;color:var(--mut);font-size:.9rem}.guest:hover{text-decoration:underline}
+ .btn{width:100%;padding:12px}
+</style>
+</head>
+<body>
+<main class="box">
+  <h1 class="logo">Praça</h1>
+  <p class="sub" id="sub"></p>
+  <form id="f" novalidate>
+    <div id="rn" hidden><label for="d">Nome de exibição</label><input id="d" maxlength="40" autocomplete="name" placeholder="Como você quer aparecer"></div>
+    <div><label for="u">Usuário</label><input id="u" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="ex.: maria_silva" required>
+      <div class="hint" id="uh" hidden>3 a 20 caracteres: letras minúsculas, números e _</div></div>
+    <div><label for="p">Senha</label><div class="pw"><input id="p" type="password" autocomplete="current-password" placeholder="Sua senha" required><button type="button" id="eye" aria-label="Mostrar senha">👁</button></div>
+      <div class="hint" id="ph" hidden>Mínimo de 6 caracteres</div></div>
+    <div id="rc" hidden><label for="p2">Confirmar senha</label><input id="p2" type="password" autocomplete="new-password" placeholder="Repita a senha"></div>
+    <div class="err" id="e" role="alert"></div>
+    <button class="btn" id="go"></button>
+  </form>
+  <div class="alt" id="alt"></div>
+  <a class="guest" href="/">Continuar como visitante</a>
+</main>
+<script>
+const reg = location.pathname.startsWith("/criar-conta") || location.pathname.startsWith("/cadastro");
+const q = new URLSearchParams(location.search), $ = s => document.querySelector(s);
+const next = (q.get("next") || "/").startsWith("/") && !(q.get("next") || "").startsWith("//") ? (q.get("next") || "/") : "/";
+document.title = (reg ? "Criar conta" : "Entrar") + " · Praça";
+$("#sub").textContent = reg ? "Crie sua conta e entre na Praça." : "Entre para conversar, postar e participar das Mesas.";
+$("#go").textContent = reg ? "Criar conta" : "Entrar";
+$("#alt").innerHTML = reg ? 'Já tem conta? <a href="/login' + location.search + '">Entrar</a>' : 'Ainda não tem conta? <a href="/criar-conta' + location.search + '">Criar conta</a>';
+["#rn", "#rc", "#uh", "#ph"].forEach(s => $(s).hidden = !reg);
+$("#p").autocomplete = reg ? "new-password" : "current-password";
+if (q.get("msg")) $("#e").textContent = q.get("msg");
+$("#eye").onclick = () => { const t = $("#p").type === "password"; $("#p").type = t ? "text" : "password"; $("#p2").type = $("#p").type; };
+$("#f").onsubmit = async e => {
+  e.preventDefault(); $("#e").textContent = "";
+  const u = $("#u").value.trim().toLowerCase(), p = $("#p").value;
+  if (!u || !p) return $("#e").textContent = "Preencha usuário e senha.";
+  if (reg) {
+    if (!/^[a-z0-9_]{3,20}$/.test(u)) return $("#e").textContent = "Usuário: 3 a 20 caracteres, só letras minúsculas, números e _.";
+    if (p.length < 6) return $("#e").textContent = "A senha precisa ter pelo menos 6 caracteres.";
+    if (p !== $("#p2").value) return $("#e").textContent = "As senhas não conferem.";
+  }
+  $("#go").disabled = true; $("#go").textContent = "Aguarde…";
+  try {
+    const r = await fetch("/api/" + (reg ? "register" : "login"), {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({username: u, password: p, display: $("#d").value})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw d;
+    location.replace(next);
+  } catch (err) {
+    $("#e").textContent = err.message || err.error || "Não foi possível entrar. Tente de novo.";
+    $("#go").disabled = false; $("#go").textContent = reg ? "Criar conta" : "Entrar";
+  }
+};
+$("#u").focus();
+</script>
+</body>
+</html>
